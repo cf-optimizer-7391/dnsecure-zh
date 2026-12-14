@@ -1,0 +1,56 @@
+workflows:
+  ios-unsigned-ipa:
+    name: iOS unsigned IPA
+    instance_type: mac_mini_m2
+    environment:
+      xcode: latest
+    scripts:
+      - name: Unzip source
+        script: |
+          set -e
+          xcodebuild -version
+          unzip -o dnsecure-zh-v1.6.3.zip
+          ls DNSecure.xcodeproj
+          cat DNSecure/DNSecure.entitlements
+      - name: Build .app (unsigned)
+        script: |
+          set -e
+          xcodebuild -project DNSecure.xcodeproj \
+            -scheme DNSecure \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            build
+          ls -R build/Build/Products/Release-iphoneos/
+      - name: Ad-hoc sign with entitlements and pack IPA
+        script: |
+          set -e
+          APP=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -n 1)
+          echo "APP=$APP"
+          test -n "$APP"
+          codesign -f -s - --timestamp=none --entitlements DNSecure/DNSecure.entitlements "$APP"
+          codesign -d --entitlements :- "$APP" > entitlements-embedded.txt 2>&1 || true
+          cat entitlements-embedded.txt
+          grep -q "dns-settings" entitlements-embedded.txt
+          grep -q "com.apple.developer.networking.networkextension" entitlements-embedded.txt
+          grep -q "com.apple.developer.networking.wifi-info" entitlements-embedded.txt
+          plutil -p "$APP/Info.plist" | tee info-plist.txt
+          EXE=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Info.plist")
+          file "$APP/$EXE" | tee arch.txt
+          rm -rf Payload DNSecure-zh-v1.6.3.ipa
+          mkdir Payload
+          cp -r "$APP" Payload/
+          zip -r DNSecure-zh-v1.6.3.ipa Payload
+          ls -lh DNSecure-zh-v1.6.3.ipa
+          shasum -a 256 DNSecure-zh-v1.6.3.ipa | tee sha256.txt
+    artifacts:
+      - DNSecure-zh-v1.6.3.ipa
+      - entitlements-embedded.txt
+      - info-plist.txt
+      - arch.txt
+      - sha256.txt
